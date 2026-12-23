@@ -7,7 +7,7 @@ The bridge includes player/world inspection, item components and SNBT, block sta
 
 **Background play is on by default while the MCP listener runs.** You can switch to another window during a test. Single-player worlds keep running even between MCP sessions. Use Esc to pause manually or set `"backgroundMode": false` in `config/mcptest.json` to keep Minecraft's usual focus behavior.
 
-**Physical input stays enabled by default.** An agent can call `minecraft_set_input_lock` with `{"enabled":true}` to ignore local keyboard and mouse input in Minecraft. To take back control at any time during a lock, focus Minecraft and press **Ctrl+Shift+F8**.
+**The mod starts with physical input enabled.** The bundled `minecraft-mcp` skill tells the agent to lock local keyboard and mouse input in Minecraft during its task and restore it afterward. Ask for shared control to keep playing alongside the agent. To take back control during a lock, focus Minecraft and press **Ctrl+Shift+F8**.
 
 ## Build and install
 

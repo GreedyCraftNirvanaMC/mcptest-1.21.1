@@ -7,6 +7,8 @@ description: "Inspect and control a running Minecraft client through the MCP Tes
 
 Use MCP Test on a real client, initially targeting Minecraft 1.21.1 / NeoForge 21.1.265. Prefer in-game MCP calls so the user can work in another window. Leave desktop focus, the system pointer and the physical keyboard alone unless the task explicitly calls for desktop interaction.
 
+**Lock physical input in Minecraft by default while you use the client.** Follow the [input lock workflow](#physical-input-lock) after connecting. Leave local controls available if the user requests manual or shared input, or forbids state changes.
+
 ## Connect
 
 Identify the intended instance before acting. Prefer a user-supplied path or the active project's run directory. If multiple instances remain plausible, ask which one. Respect the user's choice of manual or agent testing. Launch the game, install mods or change client settings only within the task's authorization.
@@ -28,20 +30,21 @@ python /absolute/skill/scripts/mcp-client.py --config /absolute/game/config/mcpt
 
 Each invocation opens a session, makes one request and deletes the session. The helper prints structured results without image base64 and exits nonzero on failure. Check the selected config for HTTP 401 and reinitialize an expired session. Report a missing config or unreachable instance when setup is outside scope.
 
+## Physical input lock
+
+1. Start with `minecraft_status`. Record `inputLocked`, `activeOperation` and `agentHeldKeys`. Preserve an existing lock. If the client lacks `minecraft_set_input_lock` or `inputLocked`, tell the user that this build cannot confirm input locking.
+2. By default, if `inputLocked` is false, call `minecraft_set_input_lock` with `{"enabled":true}` as soon as the controller is idle, before inspections, screenshots or actions. Confirm `inputLocked: true` in the result or a fresh status check. On `BUSY`, wait and recheck status. Never cancel another session's work to obtain the lock.
+3. Keep the lock across tool calls and helper sessions. It clears held physical keys and frees the pointer while MCP controls remain available. The user can press **Ctrl+Shift+F8** in Minecraft to cancel the action and take over. Check `inputLocked` after cancellation or interruption. If the user takes over or the lock unexpectedly clears, stop controlling the game and leave it unlocked until the user asks you to resume.
+4. On completion, cancellation, failure or handoff, release only a lock you enabled. After your pending action ends, call `minecraft_set_input_lock` with `{"enabled":false}` if still locked. Verify `inputLocked: false` via `minecraft_status`. Session deletion and helper exit leave the lock active. If you cannot verify restoration, tell the user about Ctrl+Shift+F8.
+
 ## Background gameplay
 
-Start with `minecraft_status`. Check the world, player, screen, `paused`, `overlayActive`, `activeOperation` and `agentHeldKeys`. Preserve manual pauses and unrelated menus. Only use `minecraft_close_screen` after identifying a screen that the test should close. Capture a baseline when appearance matters.
+Check the world, player, screen, `paused` and `overlayActive` in the initial status. Preserve manual pauses and unrelated menus. Only use `minecraft_close_screen` after identifying a screen that the test should close. Capture a baseline when appearance matters.
 
 - Use `windowFocused` and `windowMinimized` to check focus. Builds with `glfwFocused` also check the system foreground window on Windows. Raw `glfwFocused`, Minecraft's cached `minecraftWindowActive` and `mouseGrabbed` can differ from actual focus. An unfocused window can still be ready for play.
 - Current builds default to `backgroundMode: true` while the listener runs. Check the actual value. With this mode on, MCP attacks and mining work without mouse capture. Check `gameplayReady` before world actions and `attackInputReady` for attack holds. Leave the mode alone for inspection and screenshots.
 - If an authorized test needs background play and the mode is off, record `backgroundMode`, `pauseOnLostFocus` (effective) and `configuredPauseOnLostFocus` (Minecraft preference) before calling `minecraft_set_background_mode` with `{"enabled":true}`. This affects every session, survives helper exit, clears any legacy pause override and leaves existing menus open. It does not edit `options.txt`.
 - On older builds without that tool, use `minecraft_set_pause_on_lost_focus` with `{"enabled":false}` only if available and needed for authorized play. Record the original value first. This prevents automatic pause but leaves menus and capture requirements intact. If capture is required and unavailable, report the limitation and continue independent checks without taking focus.
-
-## Physical input lock
-
-Check `inputLocked` in `minecraft_status`. Background play works without locking. When the user wants exclusive MCP control and the controller is idle, call `minecraft_set_input_lock` with `{"enabled":true}`. It clears held physical keys, releases mouse capture and ignores local game input while MCP controls remain available. The user can press Ctrl+Shift+F8 in Minecraft to stop the action and unlock. Respect a local unlock.
-
-The lock applies across sessions, including helper exit. If you enabled it, restore physical input with `{"enabled":false}` when finished and verify status. Leaving the world, bridge shutdown and `minecraft_release_inputs` also unlock. The latter cancels the global controller as well.
 
 ## Wait for observable state
 
@@ -80,6 +83,6 @@ Check `isError` and the native result. HTTP 200, `ok: true`, `status: submitted`
 
 For background tests, observe `windowFocused: false` alongside progress such as changing position, advancing `world.gameTime` or the expected block state. For minimized tests, also check `windowMinimized`. If an older build omits a required observation, report that part as unverified. Cover relevant rejection and cleanup paths. Use evidence and logs from the current run.
 
-Cancel a pending call with `notifications/cancelled` in its session or delete that session. Ctrl+C tells the helper to attempt session deletion. Closing HTTP alone does not cancel work. `minecraft_release_inputs` stops the global controller, so use it only for your own test or an explicit stop request. Verify that your held keys are released.
+Cancel a pending call with `notifications/cancelled` in its session or delete that session. Ctrl+C tells the helper to attempt session deletion. Closing HTTP alone does not cancel work. `minecraft_release_inputs` stops the global controller and unlocks physical input. Reserve it for an emergency stop of your own work or an explicit stop request. Leaving the world or stopping the bridge also unlocks input. Verify that your held keys are released and follow the [input lock cleanup](#physical-input-lock).
 
 Restore only temporary settings you changed. If you enabled background mode for the test, restore its prior value first. When the original mode was off and its effective pause differed from Minecraft's preference, reapply that pause override afterward. On legacy clients restore the original pause value. Recheck status and keep the test artifacts.
