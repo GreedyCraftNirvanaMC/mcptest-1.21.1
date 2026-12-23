@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keep Minecraft running across focus changes by default while the MCP listener is active. Configure `backgroundMode` or call `minecraft_set_background_mode` to opt out.
+- Allow MCP mining and attack holds without capturing the mouse in background mode. Preserve manual pause screens and Minecraft's saved focus preference.
+- Report window, overlay and input readiness, add bounded `minecraft_wait_until` observations, and support one-frame GUI hover coordinates in `minecraft_screenshot`.
+- Return `BUSY` consistently for competing timed operations and release held input on loading overlays.
+- Keep menu actions and condition waits active through the initial single-player world loading event.
 - Add opt-in IPv4 LAN access through `bindAddress`, retaining localhost-only defaults and bearer authentication.
 - Validate LAN peers and destination Host/Origin headers, and add `--host` to the Python diagnostic client.
 

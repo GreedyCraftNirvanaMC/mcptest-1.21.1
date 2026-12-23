@@ -9,7 +9,7 @@ final class ToolCatalog {
     private final Map<String, JsonObject> definitions = new LinkedHashMap<>();
 
     ToolCatalog() {
-        add("status", "Inspect connection, world, player, camera and pause state.", true, "", "{}");
+        add("status", "Inspect connection, world, player, camera, windowFocused, windowMinimized, backgroundMode, effective pauseOnLostFocus, gameplayReady and attackInputReady.", true, "", "{}");
         add("inventory", "Inspect player inventory, current container slots, carried stack and item data.", true, "", "{}");
         add("held_item", "Inspect held item, tags, components and full serialized SNBT (Minecraft 1.21 uses components).", true, "", "{\"hand\":{\"type\":\"string\",\"enum\":[\"main\",\"off\"]}}");
         add("inspect_block", "Read a loaded block's properties, tags and client-observed block entity NBT.", true, "x,y,z", position());
@@ -17,9 +17,15 @@ final class ToolCatalog {
         add("inspect_entity", "Inspect a client-tracked entity and client-observed NBT.", true, "entityId", "{\"entityId\":{\"type\":\"integer\"}}");
         add("target", "Inspect the current crosshair hit and reachable target.", true, "", "{}");
         add("screen", "Inspect screen title, GUI-scaled widgets and menu slots. Screenshot pixels have a different scale.", true, "", "{}");
-        add("screenshot", "Capture the next rendered frame, including GUI/HUD, as MCP PNG image content. maxWidth defaults to 1280; 0 keeps native resolution.", true, "", "{\"maxWidth\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":3840}}");
+        add("screenshot", "Capture a rendered frame as PNG. maxWidth defaults to 1280; 0 keeps native resolution. Optional hoverX and hoverY render a GUI hover for this frame only, in GUI-scaled pixels, without moving the desktop pointer.", true, "", """
+                {
+                  "maxWidth":{"type":"integer","minimum":0,"maximum":3840},
+                  "hoverX":{"type":"integer","minimum":0},
+                  "hoverY":{"type":"integer","minimum":0}
+                }
+                """);
         add("key_bindings", "List vanilla and mod key mapping names for press_keys.", true, "", "{}");
-        add("press_keys", "Hold key mappings together for 1-200 client ticks, then release. Use names from key_bindings, e.g. key.forward/key.jump. World must be unpaused and no screen open. Attack requires a captured mouse.", false, "keys", "{\"keys\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":16,\"items\":{\"type\":\"string\",\"maxLength\":256}},\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
+        add("press_keys", "Hold key mappings together for 1-200 client ticks, then release. Use names from key_bindings, e.g. key.forward/key.jump. Requires gameplayReady. Attack requires background mode or a captured mouse.", false, "keys", "{\"keys\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":16,\"items\":{\"type\":\"string\",\"maxLength\":256}},\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
         add("release_inputs", "Cancel the pending action and release all inputs owned by this bridge.", false, "", "{}");
         add("use_item", "Use the selected item in air with the chosen hand; sustain use for ticks (food, bow, shield), then release. For blocks use interact_block/place_block.", false, "", "{\"hand\":{\"type\":\"string\",\"enum\":[\"main\",\"off\"]},\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
         add("look", "Set camera yaw and pitch, using normal player rotation.", false, "yaw,pitch", "{\"yaw\":{\"type\":\"number\",\"minimum\":-360000,\"maximum\":360000},\"pitch\":{\"type\":\"number\",\"minimum\":-90,\"maximum\":90}}");
@@ -32,7 +38,7 @@ final class ToolCatalog {
         interaction.add("hand", JsonParser.parseString("{\"type\":\"string\",\"enum\":[\"main\",\"off\"]}"));
         add("interact_block", "Right-click a loaded block face through native interaction. Requires real reach and line of sight.", false, "x,y,z,face", interaction.toString());
         add("place_block", "Place the held BlockItem against a visible block face using native placement. Returns prediction plus observed state; server can reject placement.", false, "x,y,z,face", interaction.toString());
-        add("break_block", "Mine the current crosshair block with native attack input for at most ticks. Requires captured mouse, reach and no open GUI. Observe block afterward to confirm destruction.", false, "", "{\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
+        add("break_block", "Mine the current crosshair block with native attack input for at most ticks. Requires attackInputReady (background mode or captured mouse) and reach. Observe block afterward to confirm destruction.", false, "", "{\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
         add("attack_entity", "Attack a visible reachable client-tracked entity using native game mode.", false, "entityId", "{\"entityId\":{\"type\":\"integer\"}}");
         add("interact_entity", "Right-click a visible reachable entity.", false, "entityId", "{\"entityId\":{\"type\":\"integer\"},\"hand\":{\"type\":\"string\",\"enum\":[\"main\",\"off\"]}}");
         add("drop", "Drop one held item or the entire stack.", false, "", "{\"fullStack\":{\"type\":\"boolean\"}}");
@@ -48,7 +54,9 @@ final class ToolCatalog {
         add("events", "Read a bounded cursor-based log of received chat/system messages and action lifecycle events. Messages are observations, not reliably correlated command acknowledgments.", true, "", "{\"after\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":256}}");
         add("registry_search", "Search loaded item/block/entity-type registry identifiers by substring, including modded entries. Paginated.", true, "registry", "{\"registry\":{\"type\":\"string\",\"enum\":[\"item\",\"block\",\"entity_type\"]},\"query\":{\"type\":\"string\",\"maxLength\":256},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":256}}");
         add("query_server_nbt", "Query authoritative server NBT through vanilla debug queries. Requires player permission level 2; times out if unsupported. Specify kind and either x/y/z or entityId.", true, "kind", "{\"kind\":{\"type\":\"string\",\"enum\":[\"block\",\"entity\"]},\"x\":{\"type\":\"integer\",\"minimum\":-30000000,\"maximum\":30000000},\"y\":{\"type\":\"integer\",\"minimum\":-2048,\"maximum\":2048},\"z\":{\"type\":\"integer\",\"minimum\":-30000000,\"maximum\":30000000},\"entityId\":{\"type\":\"integer\"}}");
-        add("set_pause_on_lost_focus", "Change the current client's pause-on-lost-focus option in memory. Set false before background control; restores original value when the bridge stops.", false, "enabled", "{\"enabled\":{\"type\":\"boolean\"}}");
+        add("wait_until", "Wait for playable, screen_open, screen_closed or world_ticks. Checks immediately, then each client tick. Returns CONDITION_TIMEOUT with last state on deadline. Does not unpause or close screens.", true, "condition", WaitCondition.properties());
+        add("set_background_mode", "Enable background play without focus-loss pause or mouse capture for agent attacks. Disable to restore vanilla settings. Clears any pause override. Affects this running client across sessions; does not close an existing pause menu.", false, "enabled", "{\"enabled\":{\"type\":\"boolean\"}}");
+        add("set_pause_on_lost_focus", "Override focus-loss pause until the bridge stops or set_background_mode is called. Setting true disables background mode. Does not close screens or save options.", false, "enabled", "{\"enabled\":{\"type\":\"boolean\"}}");
     }
 
     private static String position() { return "{\"x\":{\"type\":\"integer\",\"minimum\":-30000000,\"maximum\":30000000},\"y\":{\"type\":\"integer\",\"minimum\":-2048,\"maximum\":2048},\"z\":{\"type\":\"integer\",\"minimum\":-30000000,\"maximum\":30000000}}"; }
@@ -75,6 +83,14 @@ final class ToolCatalog {
 
     JsonArray list() { JsonArray list = new JsonArray(); definitions.values().forEach(t -> list.add(t.deepCopy())); return list; }
     boolean readOnly(String name) { return definitions.get(name).getAsJsonObject("annotations").get("readOnlyHint").getAsBoolean(); }
+    boolean needsController(String name) {
+        // 等待和 NBT 查询虽然只读，也会占用同一个待完成操作。即时观察和紧急释放仍可并发。
+        return switch (name) {
+            case "minecraft_release_inputs" -> false;
+            case "minecraft_wait_ticks", "minecraft_wait_until", "minecraft_query_server_nbt" -> true;
+            default -> !readOnly(name);
+        };
+    }
     void validate(String name, JsonObject args) {
         JsonObject tool = definitions.get(name);
         if (tool == null) throw new IllegalArgumentException("Unknown tool: " + name);
@@ -84,6 +100,9 @@ final class ToolCatalog {
         for (var entry : args.entrySet()) {
             if (!properties.has(entry.getKey())) throw new IllegalArgumentException("Unknown argument: " + entry.getKey());
             validateValue(entry.getKey(), entry.getValue(), properties.getAsJsonObject(entry.getKey()));
+        }
+        if (name.equals("minecraft_screenshot") && args.has("hoverX") != args.has("hoverY")) {
+            throw new IllegalArgumentException("Provide hoverX and hoverY together.");
         }
     }
     private static void validateValue(String field, JsonElement value, JsonObject schema) {

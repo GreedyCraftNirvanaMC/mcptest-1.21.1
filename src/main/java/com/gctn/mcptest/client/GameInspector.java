@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
+import org.lwjgl.glfw.GLFW;
 
 /** Read-only observations. The caller schedules every method on the client thread. */
 public final class GameInspector {
@@ -40,7 +41,7 @@ public final class GameInspector {
         result.addProperty("connected", minecraft.getConnection() != null);
         result.addProperty("inWorld", minecraft.level != null && minecraft.player != null);
         result.addProperty("paused", minecraft.isPaused());
-        result.addProperty("windowFocused", minecraft.isWindowActive());
+        addWindowState(result);
         result.addProperty("mouseGrabbed", minecraft.mouseHandler.isMouseGrabbed());
         result.addProperty("integratedServer", minecraft.hasSingleplayerServer());
         result.add("screen", screen());
@@ -81,6 +82,14 @@ public final class GameInspector {
         }
         result.addProperty("dataSource", "client_observed");
         return result;
+    }
+
+    void addWindowState(JsonObject result) {
+        // 客户端创建窗口后会先把内部标记设为 true。若在后台启动，首次焦点回调前两者可能不同。
+        long window = minecraft.getWindow().getWindow();
+        result.addProperty("windowFocused", GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE);
+        result.addProperty("windowMinimized", GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_ICONIFIED) == GLFW.GLFW_TRUE);
+        result.addProperty("minecraftWindowActive", minecraft.isWindowActive());
     }
 
     public JsonObject inventory() {

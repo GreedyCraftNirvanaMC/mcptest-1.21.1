@@ -44,9 +44,10 @@ public class MCPTest {
             try {
                 BridgeConfig config = BridgeConfig.load(FMLPaths.CONFIGDIR.get());
                 if (!config.enabled()) { LOGGER.info("MCP Test is disabled in config/mcptest.json"); return; }
-                bridge = new ClientBridge(Minecraft.getInstance());
+                bridge = new ClientBridge(Minecraft.getInstance(), config.backgroundMode());
                 server = new McpServer(config, bridge);
                 server.start();
+                bridge.activate();
                 LOGGER.info("MCP Test listening on {}:{} at /mcp; bearer token is in config/mcptest.json", config.bindAddress(), config.port());
                 if (config.bindAddress().equals("0.0.0.0")) LOGGER.info("LAN clients should connect using this computer's private IPv4 address, not 0.0.0.0");
             } catch (Exception ex) {

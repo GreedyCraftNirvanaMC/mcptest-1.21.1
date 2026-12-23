@@ -239,9 +239,14 @@ public final class GameActions {
         return result;
     }
 
-    public JsonObject guiClick(double x, double y, int button) {
+    Screen screenAt(double x, double y) {
         Screen screen = requireScreen();
         checkCoordinates(screen, x, y);
+        return screen;
+    }
+
+    public JsonObject guiClick(double x, double y, int button) {
+        Screen screen = screenAt(x, y);
         if (button < 0 || button > 2) throw new IllegalArgumentException("Mouse button must be 0, 1, or 2.");
         screen.afterMouseAction();
         boolean pressed = ClientHooks.onScreenMouseClickedPre(screen, x, y, button);
@@ -260,8 +265,7 @@ public final class GameActions {
     }
 
     public JsonObject guiScroll(double x, double y, double horizontal, double vertical) {
-        Screen screen = requireScreen();
-        checkCoordinates(screen, x, y);
+        Screen screen = screenAt(x, y);
         finite(horizontal, "horizontal");
         finite(vertical, "vertical");
         if (Math.abs(horizontal) > 100 || Math.abs(vertical) > 100) throw new IllegalArgumentException("Scroll amounts must be between -100 and 100.");
@@ -399,6 +403,7 @@ public final class GameActions {
         requireWorld();
         if (!mc.player.isAlive()) throw new IllegalStateException("The player must be alive.");
         if (mc.screen != null) throw new IllegalStateException("Close the current screen before using this gameplay action.");
+        if (mc.getOverlay() != null) throw new IllegalStateException("Wait for the loading overlay to finish before using this gameplay action.");
         if (mc.isPaused()) throw new IllegalStateException("Resume the game before using this action.");
     }
 

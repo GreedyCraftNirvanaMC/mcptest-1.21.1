@@ -26,7 +26,10 @@ import net.minecraft.world.phys.HitResult;
 
 /** All game access is marshalled onto the client thread. HTTP workers never wait on that thread. */
 public final class ClientBridge implements McpTools, AutoCloseable {
+    // 两个客户端 Mixin 只在游戏线程访问已成功启动的桥接器。
+    private static ClientBridge active;
     private final Minecraft mc;
+    private final BackgroundMode background;
     private final GameInspector inspector;
     private final GameActions actions;
     private final ToolCatalog catalog = new ToolCatalog();
@@ -37,14 +40,26 @@ public final class ClientBridge implements McpTools, AutoCloseable {
     private Pending pending;
     private long clientTick;
     private boolean closed;
-    private Boolean originalPauseOnLostFocus;
     private Boolean originalToggleCrouch;
     private Boolean originalToggleSprint;
 
-    public ClientBridge(Minecraft mc) {
+    public ClientBridge(Minecraft mc, boolean backgroundMode) {
         this.mc = mc;
+        background = new BackgroundMode(backgroundMode);
         inspector = new GameInspector(mc);
         actions = new GameActions(mc);
+    }
+
+    public void activate() {
+        active = this;
+    }
+
+    public static boolean pauseOnLostFocus(boolean vanilla) {
+        return active == null ? vanilla : active.background.pauseOnLostFocus(vanilla);
+    }
+
+    public static boolean allowAttack(boolean grabbed) {
+        return active == null ? grabbed : active.background.canAttack(grabbed, active.held.contains(active.mc.options.keyAttack));
     }
 
     @Override public JsonArray listTools() { return catalog.list(); }
@@ -68,7 +83,7 @@ public final class ClientBridge implements McpTools, AutoCloseable {
             try {
                 if (closed) throw new IllegalStateException("The MCP bridge is closed.");
                 catalog.validate(name, arguments);
-                if (pending != null && !catalog.readOnly(name) && !name.equals("minecraft_release_inputs")) {
+                if (pending != null && catalog.needsController(name)) {
                     future.complete(error("BUSY", "Another action is running. Wait, cancel it, or call minecraft_release_inputs."));
                     return;
                 }
@@ -97,7 +112,12 @@ public final class ClientBridge implements McpTools, AutoCloseable {
             case "key_bindings" -> data = keyBindings();
             case "screenshot" -> {
                 if (captures.size() >= 4) throw new IllegalStateException("Screenshot queue is full.");
-                captures.add(new Capture(future, integer(a, "maxWidth", 1280)));
+                Hover hover = null;
+                if (a.has("hoverX")) {
+                    int x = a.get("hoverX").getAsInt(), y = a.get("hoverY").getAsInt();
+                    hover = new Hover(actions.screenAt(x, y), x, y);
+                }
+                captures.add(new Capture(future, integer(a, "maxWidth", 1280), hover));
                 return;
             }
             case "release_inputs" -> {
@@ -106,12 +126,19 @@ public final class ClientBridge implements McpTools, AutoCloseable {
                 data = new JsonObject(); data.addProperty("released", true);
             }
             case "wait_ticks" -> { begin(tool, future, new JsonObject(), integer(a, "ticks", 1), null, null); return; }
+            case "wait_until" -> {
+                WaitCondition condition = WaitCondition.parse(a, gameTime());
+                begin(tool, future, a.deepCopy(), condition.timeoutTicks(), null, null);
+                pending.condition = condition;
+                checkCondition();
+                return;
+            }
             case "press_keys" -> {
                 requirePlayable();
                 JsonObject before = status();
                 List<KeyMapping> requested = new ArrayList<>();
                 for (JsonElement key : a.getAsJsonArray("keys")) requested.add(findKey(key.getAsString()));
-                if (requested.contains(mc.options.keyAttack) && !mc.mouseHandler.isMouseGrabbed()) throw new IllegalStateException("Native attack input requires the mouse to be captured by the game.");
+                if (requested.contains(mc.options.keyAttack)) requireAttackInput();
                 holdKeys(requested, true);
                 data = new JsonObject(); data.add("keys", a.get("keys").deepCopy());
                 begin(tool, future, data, integer(a, "ticks", 1), null, before);
@@ -139,7 +166,7 @@ public final class ClientBridge implements McpTools, AutoCloseable {
             }
             case "break_block" -> {
                 requirePlayable();
-                if (!mc.mouseHandler.isMouseGrabbed()) throw new IllegalStateException("Mining through native attack input requires the mouse to be captured by the game.");
+                requireAttackInput();
                 mc.gameRenderer.pick(1);
                 if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) throw new IllegalStateException("Aim the crosshair at a reachable block first.");
                 BlockPos target = hit.getBlockPos();
@@ -174,10 +201,13 @@ public final class ClientBridge implements McpTools, AutoCloseable {
                     case "gui_scroll" -> actions.guiScroll(number(a, "x", 0), number(a, "y", 0), number(a, "horizontal", 0), number(a, "vertical", 0));
                     case "gui_key" -> actions.guiKey(integer(a, "key", 0), integer(a, "modifiers", 0));
                     case "gui_type" -> actions.guiType(string(a, "text", ""));
-                    case "set_pause_on_lost_focus" -> {
-                        if (originalPauseOnLostFocus == null) originalPauseOnLostFocus = mc.options.pauseOnLostFocus;
-                        mc.options.pauseOnLostFocus = bool(a, "enabled", true);
-                        JsonObject setting = new JsonObject(); setting.addProperty("pauseOnLostFocus", mc.options.pauseOnLostFocus); yield setting;
+                    case "set_background_mode", "set_pause_on_lost_focus" -> {
+                        boolean enabled = a.get("enabled").getAsBoolean();
+                        if (tool.equals("set_background_mode")) background.setEnabled(enabled);
+                        else background.setPauseOnLostFocus(enabled);
+                        JsonObject setting = new JsonObject();
+                        addBackgroundStatus(setting);
+                        yield setting;
                     }
                     default -> throw new IllegalArgumentException("Unknown tool: " + tool);
                 };
@@ -196,14 +226,32 @@ public final class ClientBridge implements McpTools, AutoCloseable {
         log.add("action_started", name);
     }
 
-    public void preTick() {
-        if (pending == null) return;
-        if (pending.future.isCancelled()) { cancelPending("CANCELLED", "Request cancelled."); return; }
-        if (pending.level != mc.level) { cancelPending("WORLD_CHANGED", "World changed during the operation."); return; }
-        if (!held.isEmpty() && (mc.screen != pending.screen || mc.isPaused() || mc.player == null || !mc.player.isAlive())) {
-            cancelPending("INPUT_CONTEXT_CHANGED", "Screen, pause or player state changed; inputs released.");
-            return;
+    private boolean checkContext() {
+        if (pending == null) return false;
+        if (pending.future.isDone()) {
+            cancelPending("CANCELLED", "Request ended.");
+            return false;
         }
+        if (pending.level != mc.level) {
+            // 标题界面的操作可以进入首个世界，后续切换维度仍需重新确认上下文。
+            if (pending.canEnterWorld()) {
+                pending.level = mc.level;
+            } else {
+                cancelPending("WORLD_CHANGED", "World changed during the operation.");
+                return false;
+            }
+        }
+        // 背包键等单次点击可能正好在最后一刻打开界面；此时操作已完成，仍会立即释放按键。
+        boolean completedClick = pending.name.equals("press_keys") && clientTick >= pending.endTick;
+        if (!held.isEmpty() && (!canPlayInWorld() || (!completedClick && mc.screen != pending.screen))) {
+            cancelPending("INPUT_CONTEXT_CHANGED", "Screen, overlay, pause or player state changed; inputs released.");
+            return false;
+        }
+        return true;
+    }
+
+    public void preTick() {
+        if (!checkContext()) return;
         if (inputCompleted()) { finishPending(); return; }
         if (pending.originalBlock != null) {
             mc.gameRenderer.pick(1);
@@ -218,12 +266,26 @@ public final class ClientBridge implements McpTools, AutoCloseable {
 
     public void postTick() {
         clientTick++;
-        if (pending == null) return;
-        if (pending.future.isDone()) { cancelPending("CANCELLED", "Request ended."); return; }
+        if (!checkContext()) return;
+        if (pending.condition != null) { checkCondition(); return; }
         if (inputCompleted()) { finishPending(); return; }
         if (clientTick >= pending.endTick) {
             if (pending.query) cancelPending("NBT_QUERY_TIMEOUT", "The server did not answer the vanilla NBT query. Check permissions and server support.");
             else finishPending();
+        }
+    }
+
+    private Long gameTime() {
+        return mc.level == null ? null : mc.level.getGameTime();
+    }
+
+    private void checkCondition() {
+        WaitCondition condition = pending.condition;
+        String screenClass = mc.screen == null ? null : mc.screen.getClass().getName();
+        if (condition.matches(gameplayReady(), screenClass, mc.getOverlay() != null, mc.isPaused(), gameTime())) {
+            finishPending();
+        } else if (clientTick >= pending.endTick) {
+            finishPending("CONDITION_TIMEOUT", "Condition not met before the client tick deadline: " + condition.condition());
         }
     }
 
@@ -233,13 +295,17 @@ public final class ClientBridge implements McpTools, AutoCloseable {
     }
 
     private void finishPending() {
+        finishPending(null, null);
+    }
+
+    private void finishPending(String errorCode, String message) {
         Pending action = pending;
         pending = null;
         releaseKeys();
         try {
             JsonObject result = action.submitted;
             result.addProperty("operation", action.name);
-            result.addProperty("completion", "observed");
+            result.addProperty("completion", errorCode == null ? "observed" : "timeout");
             result.addProperty("elapsedClientTicks", clientTick - action.startTick);
             result.addProperty("serverConfirmed", false);
             result.add("before", action.before);
@@ -255,9 +321,15 @@ public final class ClientBridge implements McpTools, AutoCloseable {
                     result.add("adjacentBlocksAfter", adjacent);
                 }
             }
-            log.add("action_completed", action.name);
+            log.add(errorCode == null ? "action_completed" : "action_timeout", action.name);
             result.add("observations", log.read(action.cursor, 64));
-            action.future.complete(success(result));
+            if (errorCode == null) action.future.complete(success(result));
+            else {
+                result.addProperty("ok", false);
+                result.addProperty("code", errorCode);
+                result.addProperty("message", message);
+                action.future.complete(envelope(result, true));
+            }
         } catch (Exception exception) { action.future.complete(failure(exception)); }
     }
 
@@ -306,9 +378,24 @@ public final class ClientBridge implements McpTools, AutoCloseable {
         if (originalToggleSprint != null) { mc.options.toggleSprint().set(originalToggleSprint); originalToggleSprint = null; }
     }
 
+    private boolean canPlayInWorld() {
+        return mc.level != null && mc.player != null && mc.gameMode != null && mc.getConnection() != null
+                && mc.player.isAlive() && !mc.isPaused() && mc.getOverlay() == null;
+    }
+
+    private boolean gameplayReady() {
+        return canPlayInWorld() && mc.screen == null;
+    }
+
     private void requirePlayable() {
         if (mc.level == null || mc.player == null || mc.gameMode == null) throw new IllegalStateException("Join a world first.");
-        if (mc.isPaused() || mc.screen != null || mc.getOverlay() != null || !mc.player.isAlive()) throw new IllegalStateException("Player must be alive, the world unpaused, and all GUI screens/loading overlays closed.");
+        if (!gameplayReady()) throw new IllegalStateException("Player must be alive and connected, the world unpaused, and all GUI screens/loading overlays closed.");
+    }
+
+    private void requireAttackInput() {
+        if (!background.canAttack(mc.mouseHandler.isMouseGrabbed(), true)) {
+            throw new IllegalStateException("Attack requires a captured mouse or minecraft_set_background_mode with enabled=true.");
+        }
     }
 
     private KeyMapping findKey(String name) {
@@ -329,11 +416,23 @@ public final class ClientBridge implements McpTools, AutoCloseable {
         JsonObject result = new JsonObject(); result.add("keys", keys); result.addProperty("note", "Native clicks can activate other mappings sharing the same physical binding. Unbound and inactive mappings are rejected."); return result;
     }
 
+    private void addBackgroundStatus(JsonObject result) {
+        result.addProperty("backgroundMode", background.enabled());
+        result.addProperty("configuredPauseOnLostFocus", mc.options.pauseOnLostFocus);
+        result.addProperty("pauseOnLostFocus", background.pauseOnLostFocus(mc.options.pauseOnLostFocus));
+    }
+
     private JsonObject status() {
         JsonObject result = inspector.status();
         result.addProperty("clientTick", clientTick);
         result.addProperty("eventCursor", log.cursor());
-        result.addProperty("pauseOnLostFocus", mc.options.pauseOnLostFocus);
+        addBackgroundStatus(result);
+        result.addProperty("overlayActive", mc.getOverlay() != null);
+        boolean ready = gameplayReady();
+        result.addProperty("gameplayReady", ready);
+        result.addProperty("attackInputReady", ready && pending == null && background.canAttack(mc.mouseHandler.isMouseGrabbed(), true)
+                && !mc.options.keyAttack.isUnbound() && mc.options.keyAttack.isConflictContextAndModifierActive()
+                && !mc.options.keyAttack.isDown() && !mc.player.isUsingItem() && !mc.player.isHandsBusy());
         result.addProperty("mouseCaptured", mc.mouseHandler.isMouseGrabbed());
         result.addProperty("activeOperation", pending == null ? "" : pending.name);
         JsonArray keys = new JsonArray(); held.forEach(key -> keys.add(key.getName())); result.add("agentHeldKeys", keys);
@@ -382,10 +481,23 @@ public final class ClientBridge implements McpTools, AutoCloseable {
         } catch (Exception ex) { cancelPending("NBT_QUERY_FAILED", ex.getMessage()); }
     }
 
-    /** Called after frame rendering, with the GL context current. */
+    public static Hover screenshotHover(Screen screen) {
+        Capture capture = active == null ? null : active.captures.peek();
+        if (capture == null || capture.future.isDone() || capture.hover == null) return null;
+        Hover hover = capture.hover;
+        if (hover.screen != screen || hover.x >= screen.width || hover.y >= screen.height) return null;
+        capture.hoverApplied = true;
+        return hover;
+    }
+
+    /** 帧渲染结束后读取游戏帧缓冲，不依赖桌面窗口是否被遮挡。 */
     public void renderFrame() {
         Capture capture = captures.poll();
         if (capture == null || capture.future.isDone()) return;
+        if (capture.hover != null && !capture.hoverApplied) {
+            capture.future.complete(error("SCREEN_CHANGED", "The requested screen was resized, replaced or not rendered."));
+            return;
+        }
         if ((long) mc.getMainRenderTarget().width * mc.getMainRenderTarget().height > 33_177_600) {
             capture.future.complete(error("SCREENSHOT_TOO_LARGE", "Framebuffer exceeds the 8K pixel budget."));
             return;
@@ -409,6 +521,11 @@ public final class ClientBridge implements McpTools, AutoCloseable {
             data.addProperty("framebufferWidth", width); data.addProperty("framebufferHeight", height);
             data.addProperty("guiWidth", mc.getWindow().getGuiScaledWidth()); data.addProperty("guiHeight", mc.getWindow().getGuiScaledHeight());
             data.addProperty("clientTick", clientTick); data.addProperty("mimeType", "image/png");
+            inspector.addWindowState(data);
+            if (capture.hover != null) {
+                data.addProperty("hoverX", capture.hover.x);
+                data.addProperty("hoverY", capture.hover.y);
+            }
             JsonObject result = success(data);
             JsonObject image = new JsonObject(); image.addProperty("type", "image"); image.addProperty("mimeType", "image/png"); image.addProperty("data", Base64.getEncoder().encodeToString(png));
             result.getAsJsonArray("content").add(image);
@@ -417,13 +534,17 @@ public final class ClientBridge implements McpTools, AutoCloseable {
     }
 
     public void message(String kind, String message) { log.add(kind, message); }
-    public void disconnect() { cancelPending("DISCONNECTED", "Disconnected from the world; inputs released."); }
+    public void disconnect() {
+        // 初次加载单机世界前原版也会发送空的 LoggingOut，不能把“进入世界”的点击误报为断线。
+        if (pending != null && pending.canEnterWorld() && mc.level == null && mc.player == null) return;
+        cancelPending("DISCONNECTED", "Disconnected from the world; inputs released.");
+    }
     @Override public void close() {
+        if (active == this) active = null;
         closed = true;
         cancelPending("SHUTDOWN", "MCP bridge stopped.");
         captures.forEach(capture -> capture.future.complete(error("SHUTDOWN", "MCP bridge stopped.")));
         captures.clear();
-        if (originalPauseOnLostFocus != null) mc.options.pauseOnLostFocus = originalPauseOnLostFocus;
     }
 
     private static JsonObject success(JsonObject data) {
@@ -446,12 +567,52 @@ public final class ClientBridge implements McpTools, AutoCloseable {
     private static boolean bool(JsonObject a, String key, boolean fallback) { return a.has(key) ? a.get(key).getAsBoolean() : fallback; }
     private static BlockPos pos(JsonObject a) { for (String axis : List.of("x", "y", "z")) if (!a.has(axis)) throw new IllegalArgumentException(axis + " is required."); return new BlockPos(a.get("x").getAsInt(), a.get("y").getAsInt(), a.get("z").getAsInt()); }
     private static InteractionHand hand(JsonObject a) { return string(a, "hand", "main").equals("off") ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND; }
-    private record Capture(CompletableFuture<JsonObject> future, int maxWidth) {}
+    public record Hover(Screen screen, int x, int y) {}
+
+    private static final class Capture {
+        final CompletableFuture<JsonObject> future;
+        final int maxWidth;
+        final Hover hover;
+        boolean hoverApplied;
+
+        Capture(CompletableFuture<JsonObject> future, int maxWidth, Hover hover) {
+            this.future = future;
+            this.maxWidth = maxWidth;
+            this.hover = hover;
+        }
+    }
     private static final class Pending {
-        final String name; final CompletableFuture<JsonObject> future; final JsonObject submitted; final JsonObject before;
-        final long startTick; final long endTick; long cursor; final ClientLevel level; final Screen screen; final BlockPos block; boolean query; boolean sustainedUse; InteractionHand useHand; BlockState originalBlock;
+        final String name;
+        final CompletableFuture<JsonObject> future;
+        final JsonObject submitted;
+        final JsonObject before;
+        final long startTick;
+        final long endTick;
+        final Screen screen;
+        final BlockPos block;
+        long cursor;
+        ClientLevel level;
+        boolean query;
+        boolean sustainedUse;
+        InteractionHand useHand;
+        BlockState originalBlock;
+        WaitCondition condition;
+
         Pending(String name, CompletableFuture<JsonObject> future, JsonObject submitted, JsonObject before, long startTick, long endTick, long cursor, ClientLevel level, Screen screen, BlockPos block) {
-            this.name = name; this.future = future; this.submitted = submitted; this.before = before; this.startTick = startTick; this.endTick = endTick; this.cursor = cursor; this.level = level; this.screen = screen; this.block = block;
+            this.name = name;
+            this.future = future;
+            this.submitted = submitted;
+            this.before = before;
+            this.startTick = startTick;
+            this.endTick = endTick;
+            this.cursor = cursor;
+            this.level = level;
+            this.screen = screen;
+            this.block = block;
+        }
+
+        boolean canEnterWorld() {
+            return level == null && (name.startsWith("gui_") || (condition != null && condition.allowsWorldEntry()));
         }
     }
 }

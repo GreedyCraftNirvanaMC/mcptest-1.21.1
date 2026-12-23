@@ -53,7 +53,7 @@ Required fields appear without brackets. Square brackets indicate optional field
 
 | Tool | Arguments | Returned information |
 | --- | --- | --- |
-| `minecraft_status` | `{}` | Connection, pause/focus state, dimensions/time, player position/rotation, health/food, game mode, held-use state, selected hotbar slot, screen and crosshair target. |
+| `minecraft_status` | `{}` | Connection, background mode, focus, pause, overlay and input readiness, dimensions/time, player position/rotation, health/food, game mode, held-use state, selected hotbar slot, screen and target. |
 | `minecraft_inventory` | `{}` | Inventory indices, item stacks, current menu `containerId`/`stateId`, clickable `slotId` values, and carried stack. |
 | `minecraft_held_item` | `[hand]` | `main` or `off`; item registry ID, count, name, durability, tags, SNBT, component types and persistent component values. |
 | `minecraft_inspect_block` | `x, y, z` | Loaded block ID, state properties, registry tags, fluid type, reach information, and client-observed block-entity SNBT. Unloaded chunks and invalid build heights are rejected. |
@@ -61,7 +61,7 @@ Required fields appear without brackets. Square brackets indicate optional field
 | `minecraft_inspect_entity` | `entityId` | Client entity details, scoreboard tags, bounding box, reach information and client-observed SNBT. |
 | `minecraft_target` | `{}` | Current crosshair hit type, world position, block face or entity, and distance. |
 | `minecraft_screen` | `{}` | Screen title/class, GUI/framebuffer dimensions, widget descriptions and coordinates, and menu slots where available. |
-| `minecraft_screenshot` | `[maxWidth]` | Next rendered frame as PNG image content plus metadata. Width cap 0–3840; default 1280; 0 preserves native size. Framebuffer limit: 33,177,600 pixels (7680×4320); PNG limit: 16 MiB. |
+| `minecraft_screenshot` | `[maxWidth, hoverX, hoverY]` | Next rendered frame as PNG image content plus metadata. Supply both hover coordinates for a single frame of GUI hover. Width cap 0–3840, default 1280, 0 preserves native size. Framebuffer limit 33,177,600 pixels (7680×4320). PNG limit 16 MiB. |
 | `minecraft_key_bindings` | `{}` | Registered vanilla and mod key-mapping names usable with `press_keys`. |
 | `minecraft_registry_search` | `registry, [query, offset, limit]` | Paginated registry ID matches. Registry is `item`, `block`, or `entity_type`; substring query up to 256 characters, offset ≥0, limit 1–256. |
 | `minecraft_events` | `[after, limit]` | Bounded log of received chat/system messages and action lifecycle observations. Supply the returned cursor on subsequent reads; limit 1–256. |
@@ -71,13 +71,43 @@ For item data, `snbt` contains the full persistent stack representation, while `
 
 Client block/entity NBT includes `nbtSource: "client_observed"` and `nbtMayBeIncomplete: true`. Do not interpret absent fields as proof that the server lacks them. Server debug-query NBT follows vanilla serialization and may omit identifying metadata; keep the queried position/entity ID with the result.
 
+## Background mode and synchronization
+
+Background mode defaults to on whenever the MCP listener starts successfully. This includes time between tool calls and between sessions. To opt out on every launch, set `"backgroundMode":false` in `config/mcptest.json` and restart. Runtime changes affect all sessions until changed again or the bridge stops. They leave Minecraft's saved options intact.
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| `minecraft_set_background_mode` | `enabled` | Enable focus-independent play and native MCP attack holds without mouse capture. Disabling restores Minecraft's current focus preference and capture requirement. Either value clears the legacy pause override. |
+| `minecraft_set_pause_on_lost_focus` | `enabled` | Override only focus-loss pause. Setting true disables background mode. Setting false leaves the current background mode unchanged. |
+| `minecraft_wait_ticks` | `ticks` | Wait 1–200 client ticks while rendering continues. These ticks can advance while an integrated world is paused. |
+| `minecraft_wait_until` | `condition, [screenClass, ticks, timeoutTicks]` | Check immediately and after each client tick. Default deadline 200 client ticks, range 1–400. Returns before/after snapshots and elapsed client ticks. |
+
+`minecraft_status` and screenshot metadata report GLFW `windowFocused` and `windowMinimized` alongside Minecraft's cached `minecraftWindowActive` flag. At startup those focus readings may differ until the first window event. Status also reports the following.
+
+- `backgroundMode`, `configuredPauseOnLostFocus`, and the effective `pauseOnLostFocus` distinguish the runtime mode, Minecraft's preference, and the behavior on losing focus.
+- `gameplayReady` requires a connected, living player, a game mode, an unpaused world and no screen or loading overlay. Inspect `overlayActive` and `screen` to diagnose a blocked action. The mode leaves manual pause screens and other menus open. Use `minecraft_close_screen` when appropriate.
+- `attackInputReady` additionally checks controller availability, the attack binding, mouse requirement and busy hands. The native game still checks target, reach, timing and permissions. `mouseGrabbed` and `mouseCaptured` reflect Minecraft's own mouse flag, which can stay true after switching windows.
+
+Choose a wait condition based on the observation you need.
+
+| `condition` | Match |
+| --- | --- |
+| `playable` | `gameplayReady` is true. Can start during world loading. |
+| `screen_open` | An uncovered screen is open. Optional `screenClass` must exactly match the full `class` returned by `minecraft_screen`. |
+| `screen_closed` | No screen or overlay is present. A world need not be loaded. |
+| `world_ticks` | The current world's observed `gameTime` has advanced by at least `ticks` (1–200, default 1) and the game is unpaused. Requires an existing world. |
+
+For example, use `{"condition":"world_ticks","ticks":20,"timeoutTicks":80}` after switching windows. Compare `before.world.gameTime` and `after.world.gameTime`. This measures client-observed world time and cannot prove server acceptance of a command. `CONDITION_TIMEOUT` includes the last snapshot. The transport deadline can expire first if the client stalls or `requestTimeoutSeconds` is short.
+
+Waiting, timed input and server NBT queries share a single controller. Calls competing for it return `BUSY`. Status, screenshots and `minecraft_release_inputs` stay available. Use MCP cancellation, session deletion or explicit release to interrupt a wait.
+
 ## Gameplay control
 
 Gameplay mutations use one controller at a time. Long-running input or query operations may report busy when another incompatible operation is pending. Inspect state before retrying a timeout, because an already applied action cannot be rolled back.
 
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
-| `minecraft_press_keys` | `keys, [ticks]` | Hold 1–16 mapping names together for 1–200 client ticks. Example: `{"keys":["key.forward","key.jump"],"ticks":10}`. Requires an unpaused world and no open screen; attack requires captured mouse. |
+| `minecraft_press_keys` | `keys, [ticks]` | Hold 1–16 mapping names together for 1–200 client ticks, e.g. `{"keys":["key.forward","key.jump"],"ticks":10}`. Requires `gameplayReady`. Attack requires background mode or a captured mouse. |
 | `minecraft_release_inputs` | `{}` | Cancel pending controller action and release bridge-owned inputs. |
 | `minecraft_use_item` | `[hand, ticks]` | Use selected item in air; sustain food/bow/shield use for 1–200 ticks, then release. Hand is `main` or `off`. |
 | `minecraft_look` | `yaw, pitch` | Set normal player rotation. Yaw −360000…360000 degrees; pitch −90…90 degrees. |
@@ -87,12 +117,10 @@ Gameplay mutations use one controller at a time. Long-running input or query ope
 | `minecraft_chat` | `message` | Send a 1–256-character chat message as the player. |
 | `minecraft_interact_block` | `x,y,z,face, [hand]` | Native right-click of a reachable, visible loaded block face. |
 | `minecraft_place_block` | `x,y,z,face, [hand]` | Use the held block item against a reachable, visible support face. Coordinates identify the clicked block, not necessarily the resulting placement position. Inspect the world afterward. |
-| `minecraft_break_block` | `[ticks]` | Mine the current crosshair block using native attack for at most 1–200 ticks. Requires captured mouse, reach, and no screen. A hold ending does not prove destruction. |
+| `minecraft_break_block` | `[ticks]` | Mine the current crosshair block using native attack for at most 1–200 ticks. Requires reach and background mode or a captured mouse. Inspect the block again after synchronization. |
 | `minecraft_attack_entity` | `entityId` | Native attack against a reachable, visible client-tracked entity. |
 | `minecraft_interact_entity` | `entityId, [hand]` | Native right-click interaction against a reachable, visible entity. |
 | `minecraft_drop` | `[fullStack]` | Drop one selected item or its full stack. |
-| `minecraft_wait_ticks` | `ticks` | Wait 1–200 client ticks while rendering continues, then observe state. Client ticks can advance while integrated-world time is paused. |
-| `minecraft_set_pause_on_lost_focus` | `enabled` | Temporarily change the client's focus-loss pause option; original value restores when the bridge stops. This does not close an existing pause screen. |
 
 Block faces are `up`, `down`, `north`, `south`, `east`, or `west`. Integer block coordinates are bounded to X/Z ±30,000,000 and Y ±2048 by the schemas; the world's actual build-height limits also apply. Placement and use follow native game/mod behavior, including server permission checks and possible rejection.
 
@@ -114,5 +142,7 @@ Key holds reject unbound mappings, inactive key contexts/modifiers, and keys alr
 | `minecraft_gui_type` | `text` | Send native character events to the focused field; at most 1024 characters. Focus a field first. |
 
 Widget coordinates and `guiX`/`guiY` slot positions are GUI-scaled pixels. A slot is normally 16×16 pixels; its returned GUI position is the upper-left corner. Use its center when clicking visually. `slotId` with `inventory_click` avoids coordinate conversion.
+
+To capture an inventory tooltip, pass a slot's `guiX + 8` and `guiY + 8` as integer `hoverX` and `hoverY` to `minecraft_screenshot`. Both coordinates must be inside the current screen. The override is limited to drawing that screen for one frame and leaves the desktop pointer untouched. Widgets requiring a mouse-move event or a hover delay may omit their tooltip. If the requested screen is replaced, hidden or no longer contains the point before rendering, the call returns `SCREEN_CHANGED`.
 
 Screenshots may be resized. Convert screenshot coordinates using the returned image dimensions and `screen.guiWidth`/`screen.guiHeight`, or use inspected GUI coordinates directly. Widgets can change after every action, and custom modded screens need not expose every control through the standard widget hierarchy. GUI character/key methods do not emulate an operating-system keyboard or guarantee that custom code polling physical modifier keys observes supplied modifiers.

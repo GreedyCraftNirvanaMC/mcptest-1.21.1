@@ -15,7 +15,8 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 /** Connection settings. LAN binding is explicit; the token must never be logged. */
-public record BridgeConfig(boolean enabled, int port, String bearerToken, int requestTimeoutSeconds, String bindAddress) {
+public record BridgeConfig(boolean enabled, int port, String bearerToken, int requestTimeoutSeconds, String bindAddress,
+                           boolean backgroundMode) {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 
     public BridgeConfig {
@@ -35,6 +36,10 @@ public record BridgeConfig(boolean enabled, int port, String bearerToken, int re
         this(enabled, port, bearerToken, requestTimeoutSeconds, "127.0.0.1");
     }
 
+    public BridgeConfig(boolean enabled, int port, String bearerToken, int requestTimeoutSeconds, String bindAddress) {
+        this(enabled, port, bearerToken, requestTimeoutSeconds, bindAddress, true);
+    }
+
     public static BridgeConfig load(Path gameConfigDir) throws IOException {
         Files.createDirectories(gameConfigDir);
         Path path = gameConfigDir.resolve("mcptest.json");
@@ -49,14 +54,15 @@ public record BridgeConfig(boolean enabled, int port, String bearerToken, int re
                 throw new IOException("mcptest.json must be a JSON object");
             }
         }
-        boolean missing = !json.has("enabled") || !json.has("port")
+        boolean missing = !json.has("enabled") || !json.has("port") || !json.has("backgroundMode")
                 || !json.has("bearerToken") || !json.has("requestTimeoutSeconds") || !json.has("bindAddress");
         BridgeConfig config;
         try {
             config = new BridgeConfig(bool(json, "enabled", true), integer(json, "port", 8765),
                     json.has("bearerToken") ? string(json.get("bearerToken"), "bearerToken") : newToken(),
                     integer(json, "requestTimeoutSeconds", 30),
-                    json.has("bindAddress") ? string(json.get("bindAddress"), "bindAddress") : "127.0.0.1");
+                    json.has("bindAddress") ? string(json.get("bindAddress"), "bindAddress") : "127.0.0.1",
+                    bool(json, "backgroundMode", true));
         } catch (RuntimeException e) {
             // Do not include the input object: it contains the bearer token.
             throw new IOException("Invalid mcptest.json: " + e.getMessage());
@@ -115,6 +121,7 @@ public record BridgeConfig(boolean enabled, int port, String bearerToken, int re
     @Override
     public String toString() {
         return "BridgeConfig[enabled=" + enabled + ", bindAddress=" + bindAddress + ", port=" + port
-                + ", bearerToken=<redacted>, requestTimeoutSeconds=" + requestTimeoutSeconds + "]";
+                + ", bearerToken=<redacted>, requestTimeoutSeconds=" + requestTimeoutSeconds
+                + ", backgroundMode=" + backgroundMode + "]";
     }
 }

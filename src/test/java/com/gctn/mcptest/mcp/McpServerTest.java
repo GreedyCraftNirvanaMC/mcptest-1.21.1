@@ -1,5 +1,7 @@
 package com.gctn.mcptest.mcp;
 
+import com.gctn.mcptest.client.BackgroundModeTest;
+import com.gctn.mcptest.client.WaitConditionTest;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -29,6 +31,9 @@ public final class McpServerTest {
     private static int checks;
 
     public static void main(String[] arguments) throws Exception {
+        BackgroundModeTest.run();
+        WaitConditionTest.run();
+        System.out.println("Background control, tool catalog and wait condition checks passed.");
         configChecks();
         networkPolicyChecks();
         lanChecks();
@@ -137,18 +142,30 @@ public final class McpServerTest {
         try {
             BridgeConfig first = BridgeConfig.load(directory);
             check(first.port() == 8765 && first.enabled(), "config defaults");
+            check(first.backgroundMode(), "new installations support background play by default");
             check(first.bindAddress().equals("127.0.0.1"), "new configs stay loopback-only");
             check(first.bearerToken().length() >= 32, "secure generated token length");
             check(BridgeConfig.load(directory).bearerToken().equals(first.bearerToken()), "token persists");
             check(!first.toString().contains(first.bearerToken()), "config string redacts token");
             Files.writeString(directory.resolve("mcptest.json"), "{\"enabled\":false,\"port\":9001,\"bearerToken\":\"" + TOKEN + "\",\"requestTimeoutSeconds\":9}");
             BridgeConfig migrated = BridgeConfig.load(directory);
+            check(migrated.backgroundMode() && JsonParser.parseString(Files.readString(directory.resolve("mcptest.json")))
+                    .getAsJsonObject().get("backgroundMode").getAsBoolean(), "legacy configurations receive the background default");
             check(migrated.bindAddress().equals("127.0.0.1") && !migrated.enabled() && migrated.port() == 9001
                     && migrated.requestTimeoutSeconds() == 9 && migrated.bearerToken().equals(TOKEN), "legacy config migration preserves credentials and settings");
             check(JsonParser.parseString(Files.readString(directory.resolve("mcptest.json"))).getAsJsonObject()
                     .get("bindAddress").getAsString().equals("127.0.0.1"), "migration persists loopback default");
             Files.writeString(directory.resolve("mcptest.json"), "{\"bindAddress\":\"0.0.0.0\",\"bearerToken\":\"" + TOKEN + "\"}");
             check(BridgeConfig.load(directory).bindAddress().equals("0.0.0.0") && BridgeConfig.load(directory).bearerToken().equals(TOKEN), "LAN config persists without changing token");
+            Files.writeString(directory.resolve("mcptest.json"), "{\"backgroundMode\":false}");
+            check(!BridgeConfig.load(directory).backgroundMode() && !BridgeConfig.load(directory).backgroundMode(), "background opt-out persists");
+            Files.writeString(directory.resolve("mcptest.json"), "{\"backgroundMode\":\"false\"}");
+            try {
+                BridgeConfig.load(directory);
+                throw new AssertionError("non-boolean backgroundMode accepted");
+            } catch (IOException expected) {
+                check(expected.getMessage().contains("backgroundMode"), "backgroundMode requires a boolean");
+            }
             Files.writeString(directory.resolve("mcptest.json"), "{\"port\":1234.5}");
             boolean rejected = false;
             try { BridgeConfig.load(directory); } catch (IOException expected) { rejected = true; }
