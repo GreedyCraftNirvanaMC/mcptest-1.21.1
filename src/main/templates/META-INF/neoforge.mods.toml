@@ -26,6 +26,8 @@ version="${mod_version}" #mandatory
 # A display name for the mod
 displayName="${mod_name}" #mandatory
 
+logoFile="mcptest-logo.png"
+
 # The authors of the mod, displayed in the mod UI (optional)
 authors="GCTN Team"
 
