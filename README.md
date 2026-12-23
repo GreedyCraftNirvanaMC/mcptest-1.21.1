@@ -130,6 +130,8 @@ Keep results from the current run, including screenshots and relevant log excerp
 
 For LAN verification, repeat inspection and screenshot capture from a second device, confirm an invalid token is rejected, and test cancellation/session deletion remotely. Returning `bindAddress` to `127.0.0.1` and restarting should make the endpoint unavailable to the second device while preserving local access.
 
-## Mapping license
+## License
 
-This project uses Mojang's official mapping names through NeoForge/NeoForm. Consult the mapping license distributed with those dependencies; the MDK template notice is retained in `TEMPLATE_LICENSE.txt`.
+MCP Test is available under the [MIT License](LICENSE). The mod JAR includes both the project license and the [original NeoForge MDK template notice](TEMPLATE_LICENSE.txt) in `META-INF/`.
+
+This project uses Mojang's official mapping names through NeoForge/NeoForm. See the mapping license distributed with those dependencies.
