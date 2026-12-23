@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep background GUI transitions from centering or capturing the desktop pointer. Check the Windows foreground window for `windowFocused` and expose raw `glfwFocused` separately.
+- Add `minecraft_set_input_lock` and `inputLocked` status. Use `minecraft_release_inputs` or local Ctrl+Shift+F8 to stop an action and restore physical input.
 - Keep Minecraft running across focus changes by default while the MCP listener is active. Configure `backgroundMode` or call `minecraft_set_background_mode` to opt out.
 - Allow MCP mining and attack holds without capturing the mouse in background mode. Preserve manual pause screens and Minecraft's saved focus preference.
 - Report window, overlay and input readiness, add bounded `minecraft_wait_until` observations, and support one-frame GUI hover coordinates in `minecraft_screenshot`.

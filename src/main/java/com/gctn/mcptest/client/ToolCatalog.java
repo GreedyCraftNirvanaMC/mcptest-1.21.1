@@ -9,7 +9,7 @@ final class ToolCatalog {
     private final Map<String, JsonObject> definitions = new LinkedHashMap<>();
 
     ToolCatalog() {
-        add("status", "Inspect connection, world, player, camera, windowFocused, windowMinimized, backgroundMode, effective pauseOnLostFocus, gameplayReady and attackInputReady.", true, "", "{}");
+        add("status", "Inspect connection, world, player, camera, windowFocused, windowMinimized, backgroundMode, inputLocked, effective pauseOnLostFocus, gameplayReady and attackInputReady.", true, "", "{}");
         add("inventory", "Inspect player inventory, current container slots, carried stack and item data.", true, "", "{}");
         add("held_item", "Inspect held item, tags, components and full serialized SNBT (Minecraft 1.21 uses components).", true, "", "{\"hand\":{\"type\":\"string\",\"enum\":[\"main\",\"off\"]}}");
         add("inspect_block", "Read a loaded block's properties, tags and client-observed block entity NBT.", true, "x,y,z", position());
@@ -25,8 +25,9 @@ final class ToolCatalog {
                 }
                 """);
         add("key_bindings", "List vanilla and mod key mapping names for press_keys.", true, "", "{}");
-        add("press_keys", "Hold key mappings together for 1-200 client ticks, then release. Use names from key_bindings, e.g. key.forward/key.jump. Requires gameplayReady. Attack requires background mode or a captured mouse.", false, "keys", "{\"keys\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":16,\"items\":{\"type\":\"string\",\"maxLength\":256}},\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
-        add("release_inputs", "Cancel the pending action and release all inputs owned by this bridge.", false, "", "{}");
+        add("press_keys", "Hold key mappings together for 1-200 client ticks, then release. Use names from key_bindings, e.g. key.forward/key.jump. Requires gameplayReady. Attack requires background mode, input lock or a captured mouse.", false, "keys", "{\"keys\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":16,\"items\":{\"type\":\"string\",\"maxLength\":256}},\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
+        add("set_input_lock", "Ignore physical keyboard and mouse input in Minecraft while keeping MCP controls available. Default off. Affects all sessions until disabled, release_inputs, local Ctrl+Shift+F8, world disconnect or shutdown. Use enabled=false to restore input.", false, "enabled", "{\"enabled\":{\"type\":\"boolean\"}}");
+        add("release_inputs", "Cancel the pending action, release bridge-owned keys and unlock physical input.", false, "", "{}");
         add("use_item", "Use the selected item in air with the chosen hand; sustain use for ticks (food, bow, shield), then release. For blocks use interact_block/place_block.", false, "", "{\"hand\":{\"type\":\"string\",\"enum\":[\"main\",\"off\"]},\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
         add("look", "Set camera yaw and pitch, using normal player rotation.", false, "yaw,pitch", "{\"yaw\":{\"type\":\"number\",\"minimum\":-360000,\"maximum\":360000},\"pitch\":{\"type\":\"number\",\"minimum\":-90,\"maximum\":90}}");
         add("look_at", "Aim the camera at a world-space point.", false, "x,y,z", coordinates());
@@ -38,7 +39,7 @@ final class ToolCatalog {
         interaction.add("hand", JsonParser.parseString("{\"type\":\"string\",\"enum\":[\"main\",\"off\"]}"));
         add("interact_block", "Right-click a loaded block face through native interaction. Requires real reach and line of sight.", false, "x,y,z,face", interaction.toString());
         add("place_block", "Place the held BlockItem against a visible block face using native placement. Returns prediction plus observed state; server can reject placement.", false, "x,y,z,face", interaction.toString());
-        add("break_block", "Mine the current crosshair block with native attack input for at most ticks. Requires attackInputReady (background mode or captured mouse) and reach. Observe block afterward to confirm destruction.", false, "", "{\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
+        add("break_block", "Mine the current crosshair block with native attack input for at most ticks. Requires attackInputReady (background mode, input lock or captured mouse) and reach. Observe block afterward to confirm destruction.", false, "", "{\"ticks\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}}");
         add("attack_entity", "Attack a visible reachable client-tracked entity using native game mode.", false, "entityId", "{\"entityId\":{\"type\":\"integer\"}}");
         add("interact_entity", "Right-click a visible reachable entity.", false, "entityId", "{\"entityId\":{\"type\":\"integer\"},\"hand\":{\"type\":\"string\",\"enum\":[\"main\",\"off\"]}}");
         add("drop", "Drop one held item or the entire stack.", false, "", "{\"fullStack\":{\"type\":\"boolean\"}}");

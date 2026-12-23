@@ -1,6 +1,6 @@
 package com.gctn.mcptest.mcp;
 
-import com.gctn.mcptest.client.BackgroundModeTest;
+import com.gctn.mcptest.client.ClientControlsTest;
 import com.gctn.mcptest.client.WaitConditionTest;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -31,9 +31,9 @@ public final class McpServerTest {
     private static int checks;
 
     public static void main(String[] arguments) throws Exception {
-        BackgroundModeTest.run();
+        ClientControlsTest.run();
         WaitConditionTest.run();
-        System.out.println("Background control, tool catalog and wait condition checks passed.");
+        System.out.println("Client controls, tool catalog and wait condition checks passed.");
         configChecks();
         networkPolicyChecks();
         lanChecks();

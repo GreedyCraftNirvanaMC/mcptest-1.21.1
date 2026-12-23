@@ -7,6 +7,8 @@ The bridge includes player/world inspection, item components and SNBT, block sta
 
 **Background play is on by default while the MCP listener runs.** You can switch to another window during a test. Single-player worlds keep running even between MCP sessions. Use Esc to pause manually or set `"backgroundMode": false` in `config/mcptest.json` to keep Minecraft's usual focus behavior.
 
+**Physical input stays enabled by default.** An agent can call `minecraft_set_input_lock` with `{"enabled":true}` to ignore local keyboard and mouse input in Minecraft. To take back control at any time during a lock, focus Minecraft and press **Ctrl+Shift+F8**.
+
 ## Build and install
 
 Use Java 21 and the included Gradle wrapper:
@@ -107,6 +109,12 @@ Timed input holds are bounded and release when complete or cancelled. World chan
 
 This setting applies to the whole running bridge, including separate invocations of the Python helper. Restarting reloads the configured default. The game still needs to process ticks and render frames. If the OS, graphics driver or a performance mod suspends a minimized game, leave its window open behind another application.
 
+### Physical input lock
+
+Check `minecraft_status.inputLocked` before changing the lock. Enable it with `minecraft_set_input_lock` and `{"enabled":true}` while the controller is idle. Minecraft clears held physical keys and frees the mouse. MCP movement, mining, typing and GUI tools remain available. Other applications keep receiving their normal input.
+
+Call the same tool with `{"enabled":false}` when finished. The lock is independent of background mode and applies across MCP sessions, including separate Python helper calls. Leaving the world or stopping the bridge clears it. During a hold or wait, `minecraft_release_inputs` or **Ctrl+Shift+F8** in the locked game stops the operation and unlocks input. Click inside the game to resume mouse look if the pointer is free.
+
 ### Screenshots and inspection
 
 Screenshots contain the rendered GUI/HUD and return MCP `image/png` image content. Their pixel dimensions can differ from GUI input coordinates. Use the dimensions and widget/slot coordinates from `minecraft_screen`. Pass both `hoverX` and `hoverY` to render an item tooltip for a single frame. Default screenshot width is capped at 1280 pixels, while `maxWidth: 0` preserves native resolution within the capture limits.
@@ -125,6 +133,7 @@ Use a disposable world for interaction tests. Repeat these checks on the target 
 4. **Cancellation:** begin a longer key hold, then send MCP `notifications/cancelled`, call `minecraft_release_inputs`, or interrupt the helper. Confirm movement/use stops and subsequent requests work.
 5. **Cleanup:** repeat an active hold while opening a GUI, leaving the world, and deleting the MCP session. Confirm no input remains held. Reconnect, verify screenshot capture still works, and check the current run's Minecraft log for errors.
 6. **Focus and time** — Start a long movement hold on flat ground, switch windows mid-hold, and compare position and world time while unfocused. Open and close inventory in the background, then mine a reachable block in survival with `mouseGrabbed: false`. Reinspect the block. With vanilla focus pause enabled, disable background mode while unfocused and verify that a pause screen appears and a short `world_ticks` wait reports `CONDITION_TIMEOUT`. Restore the original mode and close the test pause screen explicitly.
+7. **Cursor and lock** — Leave the game with the mouse captured. While working in another window, open inventory over MCP, close it and open it again. Check that the pointer stays free and the inventory is usable on return. Lock while holding a movement key. Check that movement stops and physical clicks, typing, scrolling and mouse look have no effect. Verify equivalent MCP actions, unlock and retest locally. Repeat with the emergency shortcut during a hold.
 
 Keep results from the current run, including screenshots and relevant log excerpts. Test both single-player and the intended multiplayer server when server acceptance or synchronization matters.
 

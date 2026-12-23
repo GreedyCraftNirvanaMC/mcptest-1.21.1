@@ -32,10 +32,16 @@ Each invocation opens a session, makes one request and deletes the session. The 
 
 Start with `minecraft_status`. Check the world, player, screen, `paused`, `overlayActive`, `activeOperation` and `agentHeldKeys`. Preserve manual pauses and unrelated menus. Only use `minecraft_close_screen` after identifying a screen that the test should close. Capture a baseline when appearance matters.
 
-- `windowFocused` and `windowMinimized` report the GLFW window state. Minecraft's cached `minecraftWindowActive` and `mouseGrabbed` can differ from actual focus. An unfocused window can still be ready for play.
+- Use `windowFocused` and `windowMinimized` to check focus. Builds with `glfwFocused` also check the system foreground window on Windows. Raw `glfwFocused`, Minecraft's cached `minecraftWindowActive` and `mouseGrabbed` can differ from actual focus. An unfocused window can still be ready for play.
 - Current builds default to `backgroundMode: true` while the listener runs. Check the actual value. With this mode on, MCP attacks and mining work without mouse capture. Check `gameplayReady` before world actions and `attackInputReady` for attack holds. Leave the mode alone for inspection and screenshots.
 - If an authorized test needs background play and the mode is off, record `backgroundMode`, `pauseOnLostFocus` (effective) and `configuredPauseOnLostFocus` (Minecraft preference) before calling `minecraft_set_background_mode` with `{"enabled":true}`. This affects every session, survives helper exit, clears any legacy pause override and leaves existing menus open. It does not edit `options.txt`.
 - On older builds without that tool, use `minecraft_set_pause_on_lost_focus` with `{"enabled":false}` only if available and needed for authorized play. Record the original value first. This prevents automatic pause but leaves menus and capture requirements intact. If capture is required and unavailable, report the limitation and continue independent checks without taking focus.
+
+## Physical input lock
+
+Check `inputLocked` in `minecraft_status`. Background play works without locking. When the user wants exclusive MCP control and the controller is idle, call `minecraft_set_input_lock` with `{"enabled":true}`. It clears held physical keys, releases mouse capture and ignores local game input while MCP controls remain available. The user can press Ctrl+Shift+F8 in Minecraft to stop the action and unlock. Respect a local unlock.
+
+The lock applies across sessions, including helper exit. If you enabled it, restore physical input with `{"enabled":false}` when finished and verify status. Leaving the world, bridge shutdown and `minecraft_release_inputs` also unlock. The latter cancels the global controller as well.
 
 ## Wait for observable state
 

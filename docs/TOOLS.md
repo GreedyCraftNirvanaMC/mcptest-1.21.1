@@ -45,7 +45,7 @@ To cancel an outstanding call, send a notification in the same session with its 
 }
 ```
 
-Cancellation stops remaining queued/timed work and releases bridge-owned input; it cannot undo completed gameplay changes. HTTP connection closure is not cancellation. Session deletion cancels that session's pending calls. `minecraft_release_inputs` explicitly stops active controller input.
+Cancellation stops remaining queued or timed work and releases bridge-owned input. It cannot undo completed gameplay changes. Closing HTTP alone does not cancel calls. Session deletion cancels that session's pending calls but leaves the client-wide input lock unchanged. `minecraft_release_inputs` stops the controller and unlocks physical input.
 
 ## Inspection
 
@@ -53,7 +53,7 @@ Required fields appear without brackets. Square brackets indicate optional field
 
 | Tool | Arguments | Returned information |
 | --- | --- | --- |
-| `minecraft_status` | `{}` | Connection, background mode, focus, pause, overlay and input readiness, dimensions/time, player position/rotation, health/food, game mode, held-use state, selected hotbar slot, screen and target. |
+| `minecraft_status` | `{}` | Connection, background mode, focus, pause, input lock, overlay and input readiness, dimensions/time, player position/rotation, health/food, game mode, held-use state, selected hotbar slot, screen and target. |
 | `minecraft_inventory` | `{}` | Inventory indices, item stacks, current menu `containerId`/`stateId`, clickable `slotId` values, and carried stack. |
 | `minecraft_held_item` | `[hand]` | `main` or `off`; item registry ID, count, name, durability, tags, SNBT, component types and persistent component values. |
 | `minecraft_inspect_block` | `x, y, z` | Loaded block ID, state properties, registry tags, fluid type, reach information, and client-observed block-entity SNBT. Unloaded chunks and invalid build heights are rejected. |
@@ -77,16 +77,22 @@ Background mode defaults to on whenever the MCP listener starts successfully. Th
 
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
-| `minecraft_set_background_mode` | `enabled` | Enable focus-independent play and native MCP attack holds without mouse capture. Disabling restores Minecraft's current focus preference and capture requirement. Either value clears the legacy pause override. |
+| `minecraft_set_background_mode` | `enabled` | Keep playing without focus. Background GUI transitions leave the desktop pointer alone. Disabling restores Minecraft's focus preference. Either value clears the legacy pause override and preserves the input lock. |
+| `minecraft_set_input_lock` | `enabled` | With an idle controller, send `{"enabled":true}` to ignore physical input or `{"enabled":false}` to restore it. Returns `inputLocked` and `emergencyUnlock`. |
 | `minecraft_set_pause_on_lost_focus` | `enabled` | Override only focus-loss pause. Setting true disables background mode. Setting false leaves the current background mode unchanged. |
 | `minecraft_wait_ticks` | `ticks` | Wait 1–200 client ticks while rendering continues. These ticks can advance while an integrated world is paused. |
 | `minecraft_wait_until` | `condition, [screenClass, ticks, timeoutTicks]` | Check immediately and after each client tick. Default deadline 200 client ticks, range 1–400. Returns before/after snapshots and elapsed client ticks. |
 
-`minecraft_status` and screenshot metadata report GLFW `windowFocused` and `windowMinimized` alongside Minecraft's cached `minecraftWindowActive` flag. At startup those focus readings may differ until the first window event. Status also reports the following.
+`minecraft_status` and screenshot metadata report `windowFocused`, raw `glfwFocused`, `windowMinimized` and Minecraft's cached `minecraftWindowActive`. Use `windowFocused` for testing. It requires GLFW focus and a non-minimized window. On Windows it also checks that the game owns the system foreground window. These readings can differ during startup and app switches. While the listener runs, opening or closing a screen in the background leaves the system pointer alone, independently of the pause setting.
 
 - `backgroundMode`, `configuredPauseOnLostFocus`, and the effective `pauseOnLostFocus` distinguish the runtime mode, Minecraft's preference, and the behavior on losing focus.
+- `inputLocked` defaults to false. It reports whether Minecraft is ignoring physical input. It is independent of focus and pause settings.
 - `gameplayReady` requires a connected, living player, a game mode, an unpaused world and no screen or loading overlay. Inspect `overlayActive` and `screen` to diagnose a blocked action. The mode leaves manual pause screens and other menus open. Use `minecraft_close_screen` when appropriate.
 - `attackInputReady` additionally checks controller availability, the attack binding, mouse requirement and busy hands. The native game still checks target, reach, timing and permissions. `mouseGrabbed` and `mouseCaptured` reflect Minecraft's own mouse flag, which can stay true after switching windows.
+
+Locking clears held keys, toggles and queued clicks and frees the mouse. The lock filters keyboard and character events, modifier polling through Minecraft, mouse motion, clicks, drags, scrolling and file drops. It leaves MCP actions and other applications available. Mods that read devices directly outside Minecraft's input handlers can bypass the filter.
+
+The lock affects every session until explicitly disabled, world disconnect or bridge shutdown. If the controller is busy, use `minecraft_release_inputs` for an immediate stop and unlock. A local player can do the same with **Ctrl+Shift+F8** while Minecraft is focused and locked. After unlocking, click in the world to resume mouse look if needed.
 
 Choose a wait condition based on the observation you need.
 
@@ -107,8 +113,8 @@ Gameplay mutations use one controller at a time. Long-running input or query ope
 
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
-| `minecraft_press_keys` | `keys, [ticks]` | Hold 1–16 mapping names together for 1–200 client ticks, e.g. `{"keys":["key.forward","key.jump"],"ticks":10}`. Requires `gameplayReady`. Attack requires background mode or a captured mouse. |
-| `minecraft_release_inputs` | `{}` | Cancel pending controller action and release bridge-owned inputs. |
+| `minecraft_press_keys` | `keys, [ticks]` | Hold 1–16 mapping names together for 1–200 client ticks, e.g. `{"keys":["key.forward","key.jump"],"ticks":10}`. Requires `gameplayReady`. Attack requires background mode, input lock or a captured mouse. |
+| `minecraft_release_inputs` | `{}` | Cancel pending controller action, release bridge-owned inputs and unlock physical input. |
 | `minecraft_use_item` | `[hand, ticks]` | Use selected item in air; sustain food/bow/shield use for 1–200 ticks, then release. Hand is `main` or `off`. |
 | `minecraft_look` | `yaw, pitch` | Set normal player rotation. Yaw −360000…360000 degrees; pitch −90…90 degrees. |
 | `minecraft_look_at` | `x, y, z` | Aim at a world-space point; coordinates may be fractional. |
@@ -117,7 +123,7 @@ Gameplay mutations use one controller at a time. Long-running input or query ope
 | `minecraft_chat` | `message` | Send a 1–256-character chat message as the player. |
 | `minecraft_interact_block` | `x,y,z,face, [hand]` | Native right-click of a reachable, visible loaded block face. |
 | `minecraft_place_block` | `x,y,z,face, [hand]` | Use the held block item against a reachable, visible support face. Coordinates identify the clicked block, not necessarily the resulting placement position. Inspect the world afterward. |
-| `minecraft_break_block` | `[ticks]` | Mine the current crosshair block using native attack for at most 1–200 ticks. Requires reach and background mode or a captured mouse. Inspect the block again after synchronization. |
+| `minecraft_break_block` | `[ticks]` | Mine the current crosshair block using native attack for at most 1–200 ticks. Requires reach plus background mode, input lock or a captured mouse. Inspect the block again after synchronization. |
 | `minecraft_attack_entity` | `entityId` | Native attack against a reachable, visible client-tracked entity. |
 | `minecraft_interact_entity` | `entityId, [hand]` | Native right-click interaction against a reachable, visible entity. |
 | `minecraft_drop` | `[fullStack]` | Drop one selected item or its full stack. |

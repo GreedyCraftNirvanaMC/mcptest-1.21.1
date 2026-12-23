@@ -23,13 +23,14 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.client.ClientHooks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import org.lwjgl.glfw.GLFW;
 
 /** All game access is marshalled onto the client thread. HTTP workers never wait on that thread. */
 public final class ClientBridge implements McpTools, AutoCloseable {
-    // 两个客户端 Mixin 只在游戏线程访问已成功启动的桥接器。
+    // 客户端 Mixin 只在游戏线程访问已成功启动的桥接器。
     private static ClientBridge active;
     private final Minecraft mc;
-    private final BackgroundMode background;
+    private final ClientControls controls;
     private final GameInspector inspector;
     private final GameActions actions;
     private final ToolCatalog catalog = new ToolCatalog();
@@ -45,7 +46,7 @@ public final class ClientBridge implements McpTools, AutoCloseable {
 
     public ClientBridge(Minecraft mc, boolean backgroundMode) {
         this.mc = mc;
-        background = new BackgroundMode(backgroundMode);
+        controls = new ClientControls(backgroundMode);
         inspector = new GameInspector(mc);
         actions = new GameActions(mc);
     }
@@ -55,11 +56,70 @@ public final class ClientBridge implements McpTools, AutoCloseable {
     }
 
     public static boolean pauseOnLostFocus(boolean vanilla) {
-        return active == null ? vanilla : active.background.pauseOnLostFocus(vanilla);
+        return active == null ? vanilla : active.controls.pauseOnLostFocus(vanilla);
     }
 
     public static boolean allowAttack(boolean grabbed) {
-        return active == null ? grabbed : active.background.canAttack(grabbed, active.held.contains(active.mc.options.keyAttack));
+        return active == null ? grabbed : active.controls.canAttack(grabbed, active.held.contains(active.mc.options.keyAttack));
+    }
+
+    public static boolean inputLocked() {
+        return active != null && active.controls.inputLocked();
+    }
+
+    public static boolean inputLocked(long window) {
+        return inputLocked() && active.mc.getWindow().getWindow() == window;
+    }
+
+    public static void emergencyUnlock() {
+        if (inputLocked()) active.releaseInputs("Cancelled by local Ctrl+Shift+F8.");
+    }
+
+    private boolean windowFocused() {
+        return WindowState.read(mc.getWindow().getWindow()).focused();
+    }
+
+    public static boolean canGrabMouse() {
+        return active == null || active.controls.canGrabMouse(active.windowFocused());
+    }
+
+    public static boolean deferMouseRelease() {
+        return active != null && active.controls.deferMouseRelease(active.windowFocused());
+    }
+
+    public static void onWindowFocused() {
+        if (active == null || !active.controls.takeDeferredRelease()) return;
+        // GLFW 的焦点回调返回后可能按旧模式再次捕获鼠标。只同步模式，不把桌面指针移到窗口中心。
+        GLFW.glfwSetInputMode(active.mc.getWindow().getWindow(), GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
+        active.syncMousePosition();
+    }
+
+    private void syncMousePosition() {
+        mc.mouseHandler.setIgnoreFirstMove();
+        if (!controls.inputLocked() && mc.screen != null) {
+            ((PhysicalInputReset.Mouse) mc.mouseHandler).mcptest$syncCursor(mc.getWindow().getWindow());
+        }
+    }
+
+    private void setInputLocked(boolean locked) {
+        if (controls.inputLocked() == locked) return;
+        controls.setInputLocked(locked);
+        if (locked) {
+            // 控制器空闲时才能上锁，此时清理按键和未消费的点击不会中断 AI 的按键操作。
+            KeyMapping.releaseAll();
+            KeyMapping.resetToggleKeys();
+            ((PhysicalInputReset) mc.keyboardHandler).mcptest$resetPhysicalInput();
+            ((PhysicalInputReset) mc.mouseHandler).mcptest$resetPhysicalInput();
+            if (mc.screen != null) mc.screen.setDragging(false);
+            mc.mouseHandler.releaseMouse();
+        }
+        syncMousePosition();
+        log.add("input_lock", locked ? "locked" : "unlocked");
+    }
+
+    private void releaseInputs(String reason) {
+        setInputLocked(false);
+        cancelPending("CANCELLED", reason);
     }
 
     @Override public JsonArray listTools() { return catalog.list(); }
@@ -121,9 +181,16 @@ public final class ClientBridge implements McpTools, AutoCloseable {
                 return;
             }
             case "release_inputs" -> {
-                cancelPending("CANCELLED", "Cancelled by minecraft_release_inputs.");
-                releaseKeys();
-                data = new JsonObject(); data.addProperty("released", true);
+                releaseInputs("Cancelled by minecraft_release_inputs.");
+                data = new JsonObject();
+                data.addProperty("released", true);
+                data.addProperty("inputLocked", controls.inputLocked());
+            }
+            case "set_input_lock" -> {
+                setInputLocked(a.get("enabled").getAsBoolean());
+                data = new JsonObject();
+                data.addProperty("inputLocked", controls.inputLocked());
+                data.addProperty("emergencyUnlock", "Ctrl+Shift+F8");
             }
             case "wait_ticks" -> { begin(tool, future, new JsonObject(), integer(a, "ticks", 1), null, null); return; }
             case "wait_until" -> {
@@ -203,10 +270,10 @@ public final class ClientBridge implements McpTools, AutoCloseable {
                     case "gui_type" -> actions.guiType(string(a, "text", ""));
                     case "set_background_mode", "set_pause_on_lost_focus" -> {
                         boolean enabled = a.get("enabled").getAsBoolean();
-                        if (tool.equals("set_background_mode")) background.setEnabled(enabled);
-                        else background.setPauseOnLostFocus(enabled);
+                        if (tool.equals("set_background_mode")) controls.setBackgroundMode(enabled);
+                        else controls.setPauseOnLostFocus(enabled);
                         JsonObject setting = new JsonObject();
-                        addBackgroundStatus(setting);
+                        addControlStatus(setting);
                         yield setting;
                     }
                     default -> throw new IllegalArgumentException("Unknown tool: " + tool);
@@ -393,8 +460,8 @@ public final class ClientBridge implements McpTools, AutoCloseable {
     }
 
     private void requireAttackInput() {
-        if (!background.canAttack(mc.mouseHandler.isMouseGrabbed(), true)) {
-            throw new IllegalStateException("Attack requires a captured mouse or minecraft_set_background_mode with enabled=true.");
+        if (!controls.canAttack(mc.mouseHandler.isMouseGrabbed(), true)) {
+            throw new IllegalStateException("Attack requires mouse capture, background mode or input lock.");
         }
     }
 
@@ -416,21 +483,22 @@ public final class ClientBridge implements McpTools, AutoCloseable {
         JsonObject result = new JsonObject(); result.add("keys", keys); result.addProperty("note", "Native clicks can activate other mappings sharing the same physical binding. Unbound and inactive mappings are rejected."); return result;
     }
 
-    private void addBackgroundStatus(JsonObject result) {
-        result.addProperty("backgroundMode", background.enabled());
+    private void addControlStatus(JsonObject result) {
+        result.addProperty("backgroundMode", controls.backgroundMode());
+        result.addProperty("inputLocked", controls.inputLocked());
         result.addProperty("configuredPauseOnLostFocus", mc.options.pauseOnLostFocus);
-        result.addProperty("pauseOnLostFocus", background.pauseOnLostFocus(mc.options.pauseOnLostFocus));
+        result.addProperty("pauseOnLostFocus", controls.pauseOnLostFocus(mc.options.pauseOnLostFocus));
     }
 
     private JsonObject status() {
         JsonObject result = inspector.status();
         result.addProperty("clientTick", clientTick);
         result.addProperty("eventCursor", log.cursor());
-        addBackgroundStatus(result);
+        addControlStatus(result);
         result.addProperty("overlayActive", mc.getOverlay() != null);
         boolean ready = gameplayReady();
         result.addProperty("gameplayReady", ready);
-        result.addProperty("attackInputReady", ready && pending == null && background.canAttack(mc.mouseHandler.isMouseGrabbed(), true)
+        result.addProperty("attackInputReady", ready && pending == null && controls.canAttack(mc.mouseHandler.isMouseGrabbed(), true)
                 && !mc.options.keyAttack.isUnbound() && mc.options.keyAttack.isConflictContextAndModifierActive()
                 && !mc.options.keyAttack.isDown() && !mc.player.isUsingItem() && !mc.player.isHandsBusy());
         result.addProperty("mouseCaptured", mc.mouseHandler.isMouseGrabbed());
@@ -537,9 +605,11 @@ public final class ClientBridge implements McpTools, AutoCloseable {
     public void disconnect() {
         // 初次加载单机世界前原版也会发送空的 LoggingOut，不能把“进入世界”的点击误报为断线。
         if (pending != null && pending.canEnterWorld() && mc.level == null && mc.player == null) return;
+        if (mc.level != null || mc.player != null) setInputLocked(false);
         cancelPending("DISCONNECTED", "Disconnected from the world; inputs released.");
     }
     @Override public void close() {
+        setInputLocked(false);
         if (active == this) active = null;
         closed = true;
         cancelPending("SHUTDOWN", "MCP bridge stopped.");
