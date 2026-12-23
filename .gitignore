@@ -41,3 +41,8 @@ repo/
 
 # Generated local MCP credential (development normally uses the ignored run directory).
 /config/mcptest.json
+
+# 排除技能运行时生成的缓存和本地连接凭据。
+/skills/**/__pycache__/
+/skills/**/*.py[cod]
+/skills/**/mcptest.json

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Minecraft MCP"
+  short_description: "Inspect and test a real Minecraft client over MCP"
+  default_prompt: "Use $minecraft-mcp to inspect my Minecraft client, capture a screenshot, and verify the gameplay change I describe."

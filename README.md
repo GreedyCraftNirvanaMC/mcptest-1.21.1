@@ -63,6 +63,14 @@ Restart Minecraft after changing configuration. To rotate the token, close Minec
 
 LAN connections support literal IPv4 addresses in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, and `169.254.0.0/16`; loopback remains supported. Hostnames, IPv6, and public-address access are not supported. Requests must name the listener's actual destination IP and port in `Host`; browser requests with an unrelated `Origin` are rejected. Use a trusted LAN: HTTP carries the bearer token and game data without encryption, and this endpoint is not intended for public port forwarding.
 
+## Minecraft MCP skill for Codex
+
+The [minecraft-mcp skill](skills/minecraft-mcp/SKILL.md) guides an agent through background play, condition waits, GUI inspection, screenshots and input cleanup. Copy the entire [skills/minecraft-mcp](skills/minecraft-mcp) directory into `$CODEX_HOME/skills/` (default `~/.codex/skills/`). Keep `agents/` and `scripts/` alongside `SKILL.md`.
+
+The skill can use an existing MCP connection or its bundled Python 3 helper. Keep credentials in the game instance's private configuration. Once MCP Test is running, try this request in Codex.
+
+> Use $minecraft-mcp to check whether my single-player world keeps ticking while I work in another window. Leave the window focus and game settings alone.
+
 ## Optional command-line helper
 
 If Python 3 is already available, [examples/mcp-client.py](examples/mcp-client.py) connects using only its standard library. It reads the secret directly from the local configuration, initializes an MCP session, makes one request, and closes the session.
