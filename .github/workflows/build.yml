@@ -1,6 +1,19 @@
 name: Build
 
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+    # 发布标签由 CurseForge 工作流调用同一套构建，避免重复编译。
+    tags-ignore: ['alpha-*', 'beta-*', 'release-*']
+  pull_request:
+  workflow_call:
+    inputs:
+      release_version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -27,4 +40,40 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Build with Gradle
-        run: ./gradlew build
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          if [[ -n "$RELEASE_VERSION" ]]; then
+            ./gradlew build "-Pmod_version=$RELEASE_VERSION"
+          else
+            ./gradlew build
+          fi
+
+      - name: Verify the release JAR and embedded mod version
+        if: inputs.release_version
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        shell: python
+        run: |
+          import os
+          import tomllib
+          from zipfile import ZipFile
+
+          version = os.environ["RELEASE_VERSION"]
+          with ZipFile(f"build/libs/mcptest-{version}.jar") as jar:
+              if jar.testzip() is not None:
+                  raise SystemExit("Corrupt release JAR")
+              metadata = tomllib.loads(jar.read("META-INF/neoforge.mods.toml").decode())
+              mod = next(m for m in metadata["mods"] if m["modId"] == "mcptest")
+              if mod["version"] != version:
+                  raise SystemExit(f"Expected MCP Test {version}, found {mod['version']}")
+
+      - name: Save the verified release JAR
+        if: inputs.release_version
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcptest-${{ inputs.release_version }}
+          path: build/libs/mcptest-${{ inputs.release_version }}.jar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -21,6 +21,29 @@ Copy `build/libs/mcptest-1.0.0.jar` into the `mods` directory of a Minecraft 1.2
 
 For development, `./gradlew runClient` starts the MDK client; its game directory is `run/`. Start this explicitly when ready for real-client testing.
 
+## Publish to CurseForge
+
+The [CurseForge workflow](https://github.com/GreedyCraftNirvanaMC/mcptest-1.21.1/actions/workflows/curseforge.yml) publishes one client JAR to project `1896544` for Minecraft 1.21.1, NeoForge and Java 21. It uses the `CURSEFORGE_TOKEN` GitHub Actions secret. Branch pushes and pull requests only run the build.
+
+To preview a release, choose **Run workflow** and enter a tag such as `beta-1.0.3`. This builds and verifies the JAR without creating a tag or uploading to CurseForge. GitHub Actions retains the verified JAR for seven days.
+
+To publish, push a new tag on the intended commit. The prefix sets the CurseForge **Release Type**. The numeric part sets the JAR filename and the embedded mod version for that build. No edit to `gradle.properties` is required.
+
+| Git tag | CurseForge Release Type | File |
+| --- | --- | --- |
+| `alpha-1.0.3` | Alpha | `mcptest-1.0.3.jar` |
+| `beta-1.0.3` | Beta | `mcptest-1.0.3.jar` |
+| `release-1.0.3` | Release | `mcptest-1.0.3.jar` |
+
+For example, these commands publish the current commit as a Beta.
+
+```powershell
+git tag beta-1.0.3
+git push origin refs/tags/beta-1.0.3
+```
+
+After the Gradle build, tests and JAR verification pass, [mc-publish](https://github.com/Kira-NT/mc-publish) uploads the verified artifact. Check the job summary for the CurseForge file ID. If an upload fails after submission, check the project's files before retrying.
+
 ## Connect an MCP client
 
 1. Launch Minecraft once. The mod creates `<game-directory>/config/mcptest.json`.

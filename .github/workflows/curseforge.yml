@@ -1,0 +1,96 @@
+name: CurseForge
+run-name: ${{ github.event_name == 'push' && 'Publish' || 'Preview' }} ${{ inputs.tag || github.ref_name }}
+
+on:
+  push:
+    tags: ['alpha-*', 'beta-*', 'release-*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Preview a tag without publishing (e.g. beta-1.0.3)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CURSEFORGE_PROJECT: '1896544'
+  MINECRAFT_VERSION: '1.21.1'
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted)
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.tag.outputs.channel }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - name: Resolve CurseForge release type and mod version
+        id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          if [[ ! "$TAG" =~ ^(alpha|beta|release)-([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Expected a tag like alpha-1.0.3, beta-1.0.3 or release-1.0.3."
+            exit 1
+          fi
+          channel=${BASH_REMATCH[1]}
+          version=${BASH_REMATCH[2]}
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "CurseForge $CURSEFORGE_PROJECT · ${channel^} · mcptest-$version.jar · Minecraft $MINECRAFT_VERSION · NeoForge · Client · Java 21" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: prepare
+    uses: ./.github/workflows/build.yml
+    with:
+      release_version: ${{ needs.prepare.outputs.version }}
+
+  publish:
+    needs: [prepare, build]
+    # 只有新建标签才能上传。手动预演和构建任务都不接触上传令牌。
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check CurseForge credentials
+        env:
+          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+        run: |
+          if [[ -z "$CURSEFORGE_TOKEN" ]]; then
+            echo "::error::Configure the CURSEFORGE_TOKEN Actions secret for this repository."
+            exit 1
+          fi
+
+      - name: Download the verified JAR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcptest-${{ needs.prepare.outputs.version }}
+          path: release
+
+      - name: Publish to CurseForge
+        id: upload
+        uses: Kira-NT/mc-publish@c23376546a97f5ba7984e94445da359459b14419 # v3.3.2
+        with:
+          curseforge-id: ${{ env.CURSEFORGE_PROJECT }}
+          curseforge-token: ${{ secrets.CURSEFORGE_TOKEN }}
+          files: release/mcptest-${{ needs.prepare.outputs.version }}.jar
+          name: mcptest-${{ needs.prepare.outputs.version }}.jar
+          version: ${{ needs.prepare.outputs.version }}
+          version-type: ${{ needs.prepare.outputs.channel }}
+          loaders: neoforge
+          game-versions: ${{ env.MINECRAFT_VERSION }}
+          environment: client
+          java: '21'
+          changelog: '[MCP Test ${{ github.ref_name }} changelog](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md)'
+
+      - name: Confirm CurseForge returned a file ID
+        env:
+          FILE_ID: ${{ steps.upload.outputs.curseforge-version }}
+        run: |
+          if [[ ! "$FILE_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::CurseForge did not return a file ID."
+            exit 1
+          fi
+          echo "CurseForge file ID: $FILE_ID" >> "$GITHUB_STEP_SUMMARY"
